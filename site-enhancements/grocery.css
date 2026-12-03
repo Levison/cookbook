@@ -844,6 +844,91 @@
   border-color: transparent;
 }
 
+/* Recipe UX: tap ingredient badges for amounts; tap steps to cook from there */
+.ingredient-badge {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ingredient-amount-popover {
+  position: absolute;
+  z-index: 80;
+  max-width: min(18rem, calc(100vw - 1.5rem));
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.75rem;
+  border: 1px solid #fdba74;
+  background: #fff7ed;
+  color: #9a3412;
+  box-shadow: 0 10px 24px rgba(154, 52, 18, 0.18);
+  font-size: 0.9rem;
+  line-height: 1.35;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.ingredient-amount-popover.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ingredient-amount-name {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #c2410c;
+  margin-bottom: 0.15rem;
+}
+
+.ingredient-amount-qty {
+  display: block;
+  font-weight: 600;
+  color: #7c2d12;
+}
+
+.ingredient-amount-popover.is-empty {
+  color: #78716c;
+  font-weight: 500;
+}
+
+.recipe-step-playable {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.recipe-step-playable:hover,
+.recipe-step-playable:focus-visible {
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.35);
+  outline: none;
+}
+
+.recipe-step-playable:active {
+  transform: scale(0.997);
+}
+
+.dark .ingredient-amount-popover {
+  background: #1f2937;
+  border-color: #ea580c;
+  color: #fdba74;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+}
+
+.dark .ingredient-amount-name {
+  color: #fb923c;
+}
+
+.dark .ingredient-amount-qty {
+  color: #ffedd5;
+}
+
+.dark .ingredient-amount-popover.is-empty {
+  color: #9ca3af;
+}
+
 @media print {
   .grocery-toolbar,
   .grocery-actions,
@@ -856,7 +941,8 @@
   .plan-sticky-bar,
   .grocery-recipe-bar,
   .recipe-scale-bar,
-  .grocery-copy-sheet {
+  .grocery-copy-sheet,
+  .ingredient-amount-popover {
     display: none !important;
   }
 }
