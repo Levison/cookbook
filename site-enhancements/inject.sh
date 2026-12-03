@@ -14,6 +14,7 @@ fi
 
 mkdir -p "$SITE/static/js" "$SITE/static/css" "$SITE/static/data"
 cp "$SRC/grocery.js" "$SITE/static/js/grocery.js"
+cp "$SRC/recipe-ux.js" "$SITE/static/js/recipe-ux.js"
 cp "$SRC/grocery.css" "$SITE/static/css/grocery.css"
 
 # Detect site base path from a generated stylesheet link, e.g. /cookbook or ""
@@ -72,35 +73,45 @@ python3 "$SRC/reorder-ingredients.py" --repo "$ROOT" --site "$SITE"
 
 CSS_HREF="$(prefix_path 'static/css/grocery.css')"
 JS_SRC="$(prefix_path 'static/js/grocery.js')"
+UX_JS_SRC="$(prefix_path 'static/js/recipe-ux.js')"
 CSS_TAG="<link href=\"${CSS_HREF}\" rel=\"stylesheet\">"
 JS_TAG="<script src=\"${JS_SRC}\"></script>"
+UX_JS_TAG="<script src=\"${UX_JS_SRC}\"></script>"
 
 sed "s|__BASE__|${PREFIX}|g" "$SRC/grocery.html" > "$SITE/grocery.html"
 sed "s|__BASE__|${PREFIX}|g" "$SRC/plan.html" > "$SITE/plan.html"
 
-inject_file() {
+inject_before_body_end() {
   local file="$1"
-
-  if grep -q 'grocery\.js' "$file"; then
-    return 0
-  fi
-
-  if grep -q 'custom-styles\.css' "$file"; then
-    awk -v tag="$CSS_TAG" '
-      { print }
-      /custom-styles\.css/ && !done { print tag; done=1 }
-    ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
-  else
-    awk -v tag="$CSS_TAG" '
-      /<\/head>/ && !done { print tag; done=1 }
-      { print }
-    ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
-  fi
-
-  awk -v tag="$JS_TAG" '
+  local tag="$2"
+  awk -v tag="$tag" '
     /<\/body>/ && !done { print tag; done=1 }
     { print }
   ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+}
+
+inject_file() {
+  local file="$1"
+
+  if ! grep -q 'grocery\.js' "$file"; then
+    if grep -q 'custom-styles\.css' "$file"; then
+      awk -v tag="$CSS_TAG" '
+        { print }
+        /custom-styles\.css/ && !done { print tag; done=1 }
+      ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+    else
+      awk -v tag="$CSS_TAG" '
+        /<\/head>/ && !done { print tag; done=1 }
+        { print }
+      ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+    fi
+
+    inject_before_body_end "$file" "$JS_TAG"
+  fi
+
+  if ! grep -q 'recipe-ux\.js' "$file"; then
+    inject_before_body_end "$file" "$UX_JS_TAG"
+  fi
 }
 
 count=0
