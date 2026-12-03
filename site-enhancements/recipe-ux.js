@@ -254,7 +254,8 @@
     if (!cardIndex || cardIndex < 1) return;
     var i;
     // Prefer clicking the peeking "next" card (CookCLI's own handler) so we
-    // do not synthesize ArrowDown events that trip keyboard-shortcuts.js.
+    // do not synthesize ArrowDown events that trip keyboard-shortcuts.js,
+    // and so cooking-mode's private currentIndex stays in sync.
     for (i = 0; i < cardIndex; i += 1) {
       var next = document.querySelector('#cooking-overlay .cooking-card.next');
       if (!next) break;
@@ -271,12 +272,17 @@
 
     if (cardIndex == null || cardIndex < 1) return;
 
-    // Cards are marked current/prev/next during startCookingMode; advance after paint.
-    requestAnimationFrame(function () {
-      requestAnimationFrame(function () {
-        navigateCookingModeTo(cardIndex);
-      });
-    });
+    var overlay = document.getElementById('cooking-overlay');
+    if (!overlay) return;
+
+    // Jump while hidden + without card transitions so the first visible frame
+    // is the requested step (not a scroll through earlier mise/section cards).
+    overlay.style.visibility = 'hidden';
+    overlay.classList.add('recipe-ux-jumping');
+    navigateCookingModeTo(cardIndex);
+    void overlay.offsetHeight;
+    overlay.classList.remove('recipe-ux-jumping');
+    overlay.style.visibility = '';
   }
 
   function enhanceStepPlayback() {

@@ -894,6 +894,12 @@
   font-weight: 500;
 }
 
+/* Suppress CookCLI card transitions while we advance to a clicked step. */
+#cooking-overlay.recipe-ux-jumping .cooking-card,
+#cooking-overlay.recipe-ux-jumping .cooking-progress-bar {
+  transition: none !important;
+}
+
 .recipe-step-playable {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
