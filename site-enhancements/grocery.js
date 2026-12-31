@@ -1219,38 +1219,404 @@
 
   function addManualItem(name, quantity, aisleByIngredient) {
     name = String(name || '').trim();
-    if (!name) return false;
+    if (!name) return 0;
     quantity = String(quantity || '').trim();
-    var aisle = lookupAisle(name, aisleByIngredient || {});
+    var parts = splitManualGroceryItems(name, aisleByIngredient || {});
+    var items = [];
+    var i;
+    var partQty;
+    var partName;
+    var stamp = Date.now();
 
-    appendItemsToCart([
-      recomputeCombinedItem({
-        id: ingredientKey(name),
-        name: name,
-        quantity: quantity,
-        aisle: aisle,
-        recipe: '',
-        recipePath: '',
-        recipeId: '',
-        bought: false,
-        addedAt: Date.now(),
-        contributions: [
-          {
-            recipe: '',
-            recipePath: 'manual:' + Date.now(),
-            recipeId: '',
-            quantity: quantity
-          }
-        ]
-      })
-    ]);
-    return true;
+    if (!parts.length) parts = [name];
+
+    for (i = 0; i < parts.length; i += 1) {
+      partName = parts[i];
+      partQty = parts.length === 1 ? quantity : '';
+      items.push(
+        recomputeCombinedItem({
+          id: ingredientKey(partName),
+          name: partName,
+          quantity: partQty,
+          aisle: lookupAisle(partName, aisleByIngredient || {}),
+          recipe: '',
+          recipePath: '',
+          recipeId: '',
+          bought: false,
+          addedAt: stamp,
+          contributions: [
+            {
+              recipe: '',
+              recipePath: 'manual:' + stamp + ':' + i,
+              recipeId: '',
+              quantity: partQty
+            }
+          ]
+        })
+      );
+    }
+
+    appendItemsToCart(items);
+    return parts.length;
+  }
+
+  var LOOKUP_STOPWORDS = {
+    a: true,
+    an: true,
+    the: true,
+    some: true,
+    of: true
+  };
+
+  var LOOKUP_MODIFIERS = {
+    fresh: true,
+    frozen: true,
+    dried: true,
+    organic: true,
+    raw: true,
+    ripe: true,
+    large: true,
+    small: true,
+    medium: true,
+    whole: true,
+    chopped: true,
+    diced: true,
+    sliced: true,
+    shredded: true,
+    grated: true,
+    minced: true
+  };
+
+  var QTY_UNITS =
+    'lbs?|pounds?|oz|ounces?|g|grams?|kg|c|cups?|tbsp|tbsps?|tablespoons?|tsp|tsps?|teaspoons?|ml|l|liters?|litres?|packs?|packages?|pk|bunche?s?|cans?|bags?|dozen|ct|count|heads?|cloves?|stalks?|sticks?';
+
+  var aisleIndexCache = { source: null, index: null, keys: null };
+
+  function normalizeLookupName(name) {
+    return String(name || '')
+      .trim()
+      .toLowerCase()
+      .replace(/ñ/g, 'n')
+      .replace(/['’]/g, '')
+      .replace(/[^a-z0-9\s-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function stripQuantityFromName(name) {
+    var key = normalizeLookupName(name);
+    var leading = new RegExp(
+      '^(\\d+\\s+\\d+/\\d+|\\d+/\\d+|\\d+(?:\\.\\d+)?)\\s*(?:' + QTY_UNITS + ')?\\s+'
+    );
+    var trailing = new RegExp(
+      '\\s+(\\d+\\s+\\d+/\\d+|\\d+/\\d+|\\d+(?:\\.\\d+)?)\\s*(?:' + QTY_UNITS + ')?$'
+    );
+    key = key.replace(leading, '').replace(trailing, '').trim();
+    return key;
+  }
+
+  function singularizeWord(word) {
+    if (!word || word.length <= 3) return word;
+    if (/(ss|us|is|ous)$/.test(word)) return word;
+    if (/ies$/.test(word) && word.length > 4) return word.slice(0, -3) + 'y';
+    if (/(ches|shes|xes|zes|ses)$/.test(word)) return word.slice(0, -2);
+    if (/oes$/.test(word) && word.length > 4) return word.slice(0, -2);
+    if (/s$/.test(word) && !/ss$/.test(word)) return word.slice(0, -1);
+    return word;
+  }
+
+  function pluralizeWord(word) {
+    if (!word || word.length <= 2) return word;
+    if (/(s|x|z|ch|sh)$/.test(word)) return word + 'es';
+    if (/[^aeiou]y$/.test(word)) return word.slice(0, -1) + 'ies';
+    if (/o$/.test(word) && /(potato|tomato|hero)$/.test(word)) return word + 'es';
+    return word + 's';
+  }
+
+  function mapPhraseTokens(phrase, mapper) {
+    var tokens = phrase.split(' ');
+    if (!tokens.length) return phrase;
+    tokens[tokens.length - 1] = mapper(tokens[tokens.length - 1]);
+    return tokens.join(' ');
+  }
+
+  function numberVariants(phrase) {
+    var variants = [];
+    var singular = mapPhraseTokens(phrase, singularizeWord);
+    var plural = mapPhraseTokens(phrase, pluralizeWord);
+    if (singular && singular !== phrase) variants.push(singular);
+    if (plural && plural !== phrase) variants.push(plural);
+    return variants;
+  }
+
+  function stripLookupModifiers(phrase) {
+    var tokens = phrase.split(' ').filter(function (token) {
+      return token && !LOOKUP_STOPWORDS[token];
+    });
+    while (tokens.length > 1 && LOOKUP_MODIFIERS[tokens[0]]) {
+      tokens.shift();
+    }
+    return tokens.join(' ');
+  }
+
+  function buildAisleIndex(aisleByIngredient) {
+    var index = {};
+    var keys = [];
+    var key;
+    var aisle;
+    var variants;
+    var i;
+    var variant;
+
+    if (aisleIndexCache.source === aisleByIngredient && aisleIndexCache.index) {
+      return aisleIndexCache;
+    }
+
+    for (key in aisleByIngredient) {
+      if (!Object.prototype.hasOwnProperty.call(aisleByIngredient, key)) continue;
+      aisle = aisleByIngredient[key];
+      if (!key || !aisle) continue;
+      index[key] = aisle;
+      keys.push(key);
+    }
+
+    for (i = 0; i < keys.length; i += 1) {
+      key = keys[i];
+      aisle = index[key];
+      variants = numberVariants(key);
+      variants.push(stripLookupModifiers(key));
+      variants = variants.concat(numberVariants(stripLookupModifiers(key)));
+      for (variant = 0; variant < variants.length; variant += 1) {
+        if (variants[variant] && !index[variants[variant]]) {
+          index[variants[variant]] = aisle;
+        }
+      }
+    }
+
+    aisleIndexCache = { source: aisleByIngredient, index: index, keys: keys };
+    return aisleIndexCache;
+  }
+
+  function lookupExactOrVariant(key, index) {
+    var variants;
+    var i;
+    if (!key) return '';
+    if (index[key]) return index[key];
+    variants = numberVariants(key);
+    for (i = 0; i < variants.length; i += 1) {
+      if (index[variants[i]]) return index[variants[i]];
+    }
+    return '';
+  }
+
+  function tokensContain(haystack, needle) {
+    var i;
+    var j;
+    if (!needle.length || needle.length > haystack.length) return false;
+    for (i = 0; i <= haystack.length - needle.length; i += 1) {
+      for (j = 0; j < needle.length; j += 1) {
+        if (haystack[i + j] !== needle[j]) break;
+      }
+      if (j === needle.length) return true;
+    }
+    return false;
+  }
+
+  function catalogNameFitsQuery(queryTokens, catalogTokens) {
+    var i;
+    var j;
+    var leftover;
+    if (tokensContain(catalogTokens, queryTokens)) return true;
+    if (!tokensContain(queryTokens, catalogTokens)) return false;
+    for (i = 0; i <= queryTokens.length - catalogTokens.length; i += 1) {
+      for (j = 0; j < catalogTokens.length; j += 1) {
+        if (queryTokens[i + j] !== catalogTokens[j]) break;
+      }
+      if (j !== catalogTokens.length) continue;
+      leftover = queryTokens.slice(0, i).concat(queryTokens.slice(i + catalogTokens.length));
+      if (
+        leftover.every(function (token) {
+          return LOOKUP_MODIFIERS[token] || LOOKUP_STOPWORDS[token];
+        })
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function uniqueAisle(aisles) {
+    var seen = {};
+    var list = [];
+    var i;
+    for (i = 0; i < aisles.length; i += 1) {
+      if (!aisles[i] || seen[aisles[i]]) continue;
+      seen[aisles[i]] = true;
+      list.push(aisles[i]);
+    }
+    return list.length === 1 ? list[0] : '';
+  }
+
+  function fuzzyLookupAisle(key, cache) {
+    var queryTokens = key.split(' ').filter(Boolean);
+    var matches = [];
+    var strippedMatches = [];
+    var i;
+    var catalogKey;
+    var catalogTokens;
+    var strippedCatalog;
+    var aisle;
+    var produceAisles = [];
+
+    if (!queryTokens.length) return '';
+
+    for (i = 0; i < cache.keys.length; i += 1) {
+      catalogKey = cache.keys[i];
+      aisle = cache.index[catalogKey];
+      catalogTokens = catalogKey.split(' ');
+      strippedCatalog = stripLookupModifiers(catalogKey);
+      if (catalogNameFitsQuery(queryTokens, catalogTokens)) {
+        matches.push(aisle);
+        if (aisle === 'produce') produceAisles.push(aisle);
+      }
+      if (strippedCatalog && strippedCatalog === key) {
+        strippedMatches.push(aisle);
+      }
+    }
+
+    aisle = uniqueAisle(strippedMatches);
+    if (aisle) return aisle;
+
+    aisle = uniqueAisle(matches);
+    if (aisle) return aisle;
+
+    // Bare herb/veg names like "basil" can hit both fresh produce and dried spices.
+    if (
+      produceAisles.length &&
+      !/\b(dried|ground|powder|paste|canned|frozen)\b/.test(key)
+    ) {
+      return 'produce';
+    }
+    return '';
   }
 
   function lookupAisle(name, aisleByIngredient) {
+    var cache;
+    var key;
+    var stripped;
+    var aisle;
     if (!name || !aisleByIngredient) return '';
-    var key = normalizeIngredientName(name);
-    return aisleByIngredient[key] || '';
+
+    cache = buildAisleIndex(aisleByIngredient);
+    key = stripQuantityFromName(name);
+    if (!key) return '';
+
+    aisle = lookupExactOrVariant(key, cache.index);
+    if (aisle) return aisle;
+
+    stripped = stripLookupModifiers(key);
+    if (stripped && stripped !== key) {
+      aisle = lookupExactOrVariant(stripped, cache.index);
+      if (aisle) return aisle;
+    }
+
+    aisle = fuzzyLookupAisle(key, cache);
+    if (aisle) return aisle;
+    if (stripped && stripped !== key) {
+      aisle = fuzzyLookupAisle(stripped, cache);
+      if (aisle) return aisle;
+    }
+    return '';
+  }
+
+  function splitOnDelimiters(name) {
+    return String(name || '')
+      .split(/\s*(?:,|;|\n|\band\b)\s*/i)
+      .map(function (part) {
+        return part.trim();
+      })
+      .filter(Boolean);
+  }
+
+  function greedySplitKnownItems(name, aisleByIngredient) {
+    var rawTokens = String(name || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    var parts = [];
+    var i = 0;
+    var len;
+    var phrase;
+    var matched;
+
+    if (rawTokens.length < 2) return null;
+
+    while (i < rawTokens.length) {
+      matched = '';
+      for (len = rawTokens.length - i; len >= 1; len -= 1) {
+        phrase = rawTokens.slice(i, i + len).join(' ');
+        if (lookupAisle(phrase, aisleByIngredient)) {
+          matched = phrase;
+          break;
+        }
+      }
+      if (!matched) return null;
+      parts.push(matched);
+      i += matched.split(/\s+/).length;
+    }
+
+    return parts.length >= 2 ? parts : null;
+  }
+
+  function splitManualGroceryItems(name, aisleByIngredient) {
+    var delimited;
+    var andParts;
+    var greedy;
+    var i;
+    name = String(name || '').trim();
+    if (!name) return [];
+
+    delimited = String(name)
+      .split(/\s*(?:,|;|\n)\s*/)
+      .map(function (part) {
+        return part.trim();
+      })
+      .filter(Boolean);
+    if (delimited.length >= 2) return delimited;
+
+    if (lookupAisle(name, aisleByIngredient || {})) return [name];
+
+    andParts = splitOnDelimiters(name);
+    if (andParts.length >= 2) {
+      for (i = 0; i < andParts.length; i += 1) {
+        if (!lookupAisle(andParts[i], aisleByIngredient || {})) {
+          andParts = [];
+          break;
+        }
+      }
+      if (andParts.length >= 2) return andParts;
+    }
+
+    greedy = greedySplitKnownItems(name, aisleByIngredient || {});
+    if (greedy) return greedy;
+    return [name];
+  }
+
+  function inferAisle(name, aisleByIngredient) {
+    var aisle = lookupAisle(name, aisleByIngredient);
+    var parts;
+    var aisles;
+    var i;
+    if (aisle) return aisle;
+    parts = splitManualGroceryItems(name, aisleByIngredient || {});
+    if (parts.length < 2) return '';
+    aisles = [];
+    for (i = 0; i < parts.length; i += 1) {
+      aisle = lookupAisle(parts[i], aisleByIngredient);
+      if (!aisle) return '';
+      aisles.push(aisle);
+    }
+    return uniqueAisle(aisles);
   }
 
   function enrichCartAisles(items, aisleByIngredient) {
@@ -1258,7 +1624,7 @@
     var changed = false;
     items.forEach(function (item) {
       if (item.aisle && item.aisle !== 'other') return;
-      var aisle = lookupAisle(item.name, aisleByIngredient);
+      var aisle = inferAisle(item.name, aisleByIngredient);
       if (aisle) {
         item.aisle = aisle;
         changed = true;
@@ -1344,7 +1710,8 @@
         var qtyInput = addForm.querySelector('#grocery-add-qty');
         var name = nameInput ? nameInput.value : '';
         var qty = qtyInput ? qtyInput.value : '';
-        if (!addManualItem(name, qty, aisleByIngredient)) {
+        var addedCount = addManualItem(name, qty, aisleByIngredient);
+        if (!addedCount) {
           toast('Type an item name first');
           if (nameInput) nameInput.focus();
           return;
@@ -1352,7 +1719,7 @@
         if (nameInput) nameInput.value = '';
         if (qtyInput) qtyInput.value = '';
         draw();
-        toast('Added');
+        toast(addedCount > 1 ? 'Added ' + addedCount + ' items' : 'Added');
         if (nameInput) nameInput.focus();
       });
       root.appendChild(addForm);
@@ -1764,6 +2131,18 @@
     }
     updateBadges();
   }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      lookupAisle: lookupAisle,
+      inferAisle: inferAisle,
+      splitManualGroceryItems: splitManualGroceryItems,
+      normalizeIngredientName: normalizeIngredientName,
+      normalizeLookupName: normalizeLookupName
+    };
+  }
+
+  if (typeof document === 'undefined') return;
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);

@@ -30,3 +30,6 @@ jobs:
 
       - name: Nutrition library tests
         run: python3 site-enhancements/test_nutritionlib.py
+
+      - name: Grocery aisle tests
+        run: node site-enhancements/test_grocery_aisle.js
